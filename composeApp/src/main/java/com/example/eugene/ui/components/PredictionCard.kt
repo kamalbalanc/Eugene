@@ -159,7 +159,7 @@ fun PredictionCard(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Footer Row (Notable Predictors + Sparkline)
+            // Footer Row (Notable Predictors only)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -182,19 +182,6 @@ fun PredictionCard(
                         onAvatarClick = onAvatarClick
                     )
                 }
-
-                // Sparkline
-                val leadingOptionColor = EugeneColors.getAccentColor(
-                    prediction.options.maxByOrNull { it.percentage }?.accent ?: com.example.domain.model.PredictionAccent.SAGE,
-                    isDark
-                )
-                Sparkline(
-                    predictionId = prediction.id,
-                    color = leadingOptionColor,
-                    modifier = Modifier
-                        .width(80.dp)
-                        .height(32.dp)
-                )
             }
         }
     }

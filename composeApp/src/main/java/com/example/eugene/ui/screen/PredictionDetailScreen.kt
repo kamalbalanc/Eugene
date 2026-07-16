@@ -18,6 +18,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -53,50 +56,80 @@ fun PredictionDetailScreen(
 
     Scaffold(
         modifier = modifier.testTag("prediction_detail_screen"),
-        topBar = {
-            TopAppBar(
-                title = { Text("Prediction Detail") },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("back_button")) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                )
-            )
-        }
+        topBar = {}
     ) { innerPadding ->
         when (val state = uiState) {
             PredictionDetailUiState.Loading -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(modifier = Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
             }
             is PredictionDetailUiState.Error -> {
-                EmptyState(
-                    title = "Prediction Not Found",
-                    description = "The requested prediction could not be loaded. It may have been deleted or archived.",
-                    icon = Icons.Default.Warning
-                )
+                Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                    EmptyState(
+                        title = "Prediction Not Found",
+                        description = "The requested prediction could not be loaded. It may have been deleted or archived.",
+                        icon = Icons.Default.Warning
+                    )
+                }
             }
             is PredictionDetailUiState.Success -> {
                 val prediction = state.prediction
 
                 Column(
                     modifier = Modifier
-                        .padding(innerPadding)
                         .fillMaxSize()
                 ) {
-                    // Main prediction header card
-                    Card(
+                    // Modern Hero Banner Box at the top
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(16.dp),
-                        shape = EugeneShapes.card,
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                            .height(240.dp)
+                            .background(MaterialTheme.colorScheme.surface)
                     ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
+                        if (prediction.heroImageUrl != null) {
+                            AsyncImage(
+                                model = prediction.heroImageUrl,
+                                contentDescription = "Detail Banner",
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop,
+                                alpha = 0.45f
+                            )
+                        }
+
+                        // Gradient overlay for visual polish & text readability
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            Color.Black.copy(alpha = 0.7f)
+                                        )
+                                    )
+                                )
+                        )
+
+                        // Floating Navigation Back Icon
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier
+                                .statusBarsPadding()
+                                .padding(12.dp)
+                                .align(Alignment.TopStart)
+                                .background(Color.Black.copy(alpha = 0.4f), shape = CircleShape)
+                                .testTag("back_button")
+                        ) {
+                            Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = Color.White)
+                        }
+
+                        // Floating Category and Title on top of Hero Image
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(16.dp)
+                        ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -105,13 +138,26 @@ fun PredictionDetailScreen(
                                 CategoryTag(category = prediction.category)
                                 StatusBadge(status = prediction.status)
                             }
-                            Spacer(modifier = Modifier.height(12.dp))
+                            Spacer(modifier = Modifier.height(8.dp))
                             Text(
                                 text = prediction.title,
-                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurface
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
                             )
-                            Spacer(modifier = Modifier.height(8.dp))
+                        }
+                    }
+
+                    // Description & Details in a content card
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        shape = EugeneShapes.card,
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
                             Text(
                                 text = prediction.description,
                                 style = MaterialTheme.typography.bodyMedium,
@@ -227,37 +273,11 @@ fun TabPrediction(
             Text("Select Outcome to Second", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Custom interactive Seconding option list
-            options.forEach { opt ->
-                val isSelected = selectedOptionId == opt.id
-                Card(
-                    onClick = { if (isLive && !hasCasted) onOptionSelect(opt.id) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp)
-                        .testTag("outcome_bar_${opt.id}"),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
-                    ),
-                    shape = EugeneShapes.card,
-                    border = if (isSelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null
-                ) {
-                    Row(
-                        modifier = Modifier.padding(16.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(opt.text, fontWeight = FontWeight.SemiBold)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("${opt.percentage}%", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                            if (isSelected) {
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Icon(Icons.Default.CheckCircle, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary)
-                            }
-                        }
-                    }
-                }
-            }
+            OutcomeBarsList(
+                options = options,
+                selectedOptionId = selectedOptionId,
+                onOptionSelect = { if (isLive && !hasCasted) onOptionSelect(it) }
+            )
         }
 
         Spacer(modifier = Modifier.height(24.dp))

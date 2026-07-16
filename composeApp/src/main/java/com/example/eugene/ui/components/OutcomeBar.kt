@@ -36,11 +36,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.domain.model.PredictionOption
@@ -85,12 +87,25 @@ fun OutcomeOptionBar(
         else -> EugeneColors.getAccentColor(option.accent, isDark)
     }
 
-    Row(
+    // Animate progress percentage from 0 to actual value
+    var progressTarget by remember { mutableStateOf(0f) }
+    LaunchedEffect(option.percentage) {
+        progressTarget = option.percentage / 100f
+    }
+    val animatedProgress by animateFloatAsState(
+        targetValue = progressTarget,
+        animationSpec = tween(800, easing = EugeneAnimationTokens.StandardEasing),
+        label = "progress"
+    )
+
+    Box(
         modifier = modifier
             .testTag("outcome_bar_${option.id}")
             .fillMaxWidth()
+            .height(44.dp)
             .scale(scaleFactor)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
             .clickable(
                 interactionSource = interactionSource,
                 indication = androidx.compose.foundation.LocalIndication.current,
@@ -98,36 +113,47 @@ fun OutcomeOptionBar(
             ) {
                 onSelect?.invoke()
             }
-            .padding(vertical = 8.dp, horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .drawBehind {
+                // Draw custom progressive overlay
+                drawRect(
+                    color = barColor.copy(alpha = if (isSelected) 0.25f else 0.12f),
+                    size = size.copy(width = size.width * animatedProgress)
+                )
+                // Thin left colored vertical indicator
+                drawRect(
+                    color = barColor,
+                    size = size.copy(width = 4.dp.toPx())
+                )
+            }
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.CenterStart
     ) {
-        // Thumbnail image if available (all-or-nothing requirement)
-        if (option.imageUrl != null) {
-            AsyncImage(
-                model = option.imageUrl,
-                contentDescription = option.text,
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                contentScale = ContentScale.Crop
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-        }
-
-        Column(modifier = Modifier.weight(1f)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                if (option.imageUrl != null) {
+                    AsyncImage(
+                        model = option.imageUrl,
+                        contentDescription = option.text,
+                        modifier = Modifier
+                            .padding(end = 8.dp)
+                            .size(24.dp)
+                            .clip(RoundedCornerShape(4.dp)),
+                        contentScale = ContentScale.Crop
+                    )
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = option.text,
                         style = MaterialTheme.typography.bodyMedium.copy(
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     
                     AnimatedVisibility(
@@ -144,34 +170,15 @@ fun OutcomeOptionBar(
                         )
                     }
                 }
-
-                Text(
-                    text = "${option.percentage}%",
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontWeight = FontWeight.Bold,
-                        color = barColor
-                    )
-                )
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // 8dp thick pill progress bar
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(8.dp)
-                    .clip(EugeneShapes.pill)
-                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(option.percentage / 100f)
-                        .fillMaxHeight()
-                        .clip(EugeneShapes.pill)
-                        .background(barColor)
+            Text(
+                text = "${option.percentage}%",
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    color = barColor
                 )
-            }
+            )
         }
     }
 }
@@ -190,7 +197,7 @@ fun OutcomeBarsList(
 
     Column(
         modifier = modifier.testTag("outcome_bars_list"),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         options.forEach { option ->
             OutcomeOptionBar(
