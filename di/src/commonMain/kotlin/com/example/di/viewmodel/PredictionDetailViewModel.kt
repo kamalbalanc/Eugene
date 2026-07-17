@@ -11,6 +11,7 @@ import com.example.domain.repository.PredictionRepository
 import com.example.domain.repository.CommentRepository
 import com.example.domain.repository.DiscourseRepository
 import com.example.domain.repository.AuthRepository
+import com.example.domain.repository.SecondingSnapshotRepository
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.datetime.Clock
@@ -38,7 +39,8 @@ class PredictionDetailViewModel(
     val commentRepository: CommentRepository,
     val discourseRepository: DiscourseRepository,
     val authRepository: AuthRepository,
-    val toggleKeepTab: ToggleKeepTabUseCase
+    val toggleKeepTab: ToggleKeepTabUseCase,
+    val snapshotRepository: SecondingSnapshotRepository
 ) : ViewModel() {
 
     private val _predictionId = MutableStateFlow<String?>(null)
@@ -47,11 +49,30 @@ class PredictionDetailViewModel(
     private val _currentTab = MutableStateFlow(DetailTab.OVERVIEW)
     val currentTab = _currentTab.asStateFlow()
 
+    private val _selectedTimeRange = MutableStateFlow(TimeRange.ALL)
+    val selectedTimeRange = _selectedTimeRange.asStateFlow()
+
     private val _isCasting = MutableStateFlow(false)
     val isCasting = _isCasting.asStateFlow()
 
     private val _castError = MutableStateFlow<String?>(null)
     val castError = _castError.asStateFlow()
+
+    val snapshots: StateFlow<List<SecondingSnapshot>> = combine(
+        _predictionId,
+        _selectedTimeRange
+    ) { id, range ->
+        id to range
+    }.flatMapLatest { (id, range) ->
+        if (id == null) {
+            flowOf(emptyList())
+        } else {
+            viewModelScope.launch {
+                snapshotRepository.sync(id)
+            }
+            snapshotRepository.observeSnapshots(id, range)
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val uiState: StateFlow<PredictionDetailUiState> = _predictionId.flatMapLatest { id ->
         if (id == null) {
@@ -85,6 +106,10 @@ class PredictionDetailViewModel(
 
     fun selectTab(tab: DetailTab) {
         _currentTab.value = tab
+    }
+
+    fun selectTimeRange(range: TimeRange) {
+        _selectedTimeRange.value = range
     }
 
     fun submitSecond(optionId: String, reasoning: String, onSuccess: () -> Unit) {

@@ -9,4 +9,5 @@ interface SecondingSnapshotRepository {
     fun observeDownsampledSnapshots(predictionId: String, range: TimeRange): Flow<List<SecondingSnapshot>>
     suspend fun recordSnapshot(predictionId: String, snapshot: SecondingSnapshot): Result<Unit>
     suspend fun computeDownsampledRollup(predictionId: String, granularity: String): Result<Unit>
+    suspend fun sync(predictionId: String): Result<Unit>
 }

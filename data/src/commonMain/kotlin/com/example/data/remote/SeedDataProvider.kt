@@ -314,38 +314,58 @@ object SeedDataProvider {
         )
     }
 
-    // Snapshots for prediction with raw history but no downsampled rollup yet
-    fun getDefaultSnapshots(): List<SecondingSnapshotDto> {
-        val baseInstant = Instant.parse("2026-07-16T00:00:00Z")
-        return listOf(
-            SecondingSnapshotDto(
-                predictionId = "pred_no_rollup",
-                timestamp = baseInstant,
-                totalSeconds = 1000,
-                outcomes = listOf(
-                    SecondingSnapshotOutcomeDto("opt_noroll_yes", 20, 200),
-                    SecondingSnapshotOutcomeDto("opt_noroll_no", 80, 800)
-                )
-            ),
-            SecondingSnapshotDto(
-                predictionId = "pred_no_rollup",
-                timestamp = Instant.fromEpochMilliseconds(baseInstant.toEpochMilliseconds() + 5 * 60 * 1000L), // 5 min later
-                totalSeconds = 1200,
-                outcomes = listOf(
-                    SecondingSnapshotOutcomeDto("opt_noroll_yes", 25, 300),
-                    SecondingSnapshotOutcomeDto("opt_noroll_no", 75, 900)
-                )
-            ),
-            SecondingSnapshotDto(
-                predictionId = "pred_no_rollup",
-                timestamp = Instant.fromEpochMilliseconds(baseInstant.toEpochMilliseconds() + 10 * 60 * 1000L), // 10 min later
-                totalSeconds = 1500,
-                outcomes = listOf(
-                    SecondingSnapshotOutcomeDto("opt_noroll_yes", 30, 450),
-                    SecondingSnapshotOutcomeDto("opt_noroll_no", 70, 1050)
+    private fun makeSnapshots(
+        predictionId: String,
+        optionIds: List<String>,
+        basePercentages: List<Int>,
+        pointCount: Int = 30
+    ): List<SecondingSnapshotDto> {
+        val baseInstant = Instant.parse("2026-07-16T15:00:00Z")
+        val result = mutableListOf<SecondingSnapshotDto>()
+        
+        for (i in 0 until pointCount) {
+            val timestamp = Instant.fromEpochMilliseconds(baseInstant.toEpochMilliseconds() - (pointCount - 1 - i) * 4 * 60 * 60 * 1000L)
+            val rawOffsets = basePercentages.mapIndexed { index, baseValue ->
+                val sineValue = kotlin.math.sin((i + index * 3).toDouble() * 0.4) * 10.0
+                (baseValue + sineValue).toInt().coerceIn(5, 95)
+            }
+            val totalRaw = rawOffsets.sum()
+            val normalizedPercentages = rawOffsets.map { (it * 100) / totalRaw }
+            val difference = 100 - normalizedPercentages.sum()
+            val finalPercentages = normalizedPercentages.mapIndexed { index, p ->
+                if (index == 0) p + difference else p
+            }
+            val totalSeconds = 1000 + i * 300
+            val outcomes = optionIds.mapIndexed { index, optionId ->
+                val percentage = finalPercentages[index]
+                val seconds = (totalSeconds * percentage) / 100
+                SecondingSnapshotOutcomeDto(optionId, percentage, seconds)
+            }
+            result.add(
+                SecondingSnapshotDto(
+                    predictionId = predictionId,
+                    timestamp = timestamp,
+                    totalSeconds = totalSeconds,
+                    outcomes = outcomes
                 )
             )
-        )
+        }
+        return result
+    }
+
+    // Snapshots for prediction with raw history but no downsampled rollup yet
+    fun getDefaultSnapshots(): List<SecondingSnapshotDto> {
+        val list = mutableListOf<SecondingSnapshotDto>()
+        list.addAll(makeSnapshots("pred_2_outcomes", listOf("opt_2_yes", "opt_2_no"), listOf(60, 40)))
+        list.addAll(makeSnapshots("pred_3_outcomes", listOf("opt_3_py", "opt_3_ts", "opt_3_rs"), listOf(50, 30, 20)))
+        list.addAll(makeSnapshots("pred_4_outcomes", listOf("opt_4_br", "opt_4_fr", "opt_4_ar", "opt_4_en"), listOf(40, 30, 20, 10)))
+        list.addAll(makeSnapshots("pred_5_outcomes", listOf("opt_5_under4", "opt_5_4to425", "opt_5_425to45", "opt_5_45to475", "opt_5_over475"), listOf(15, 25, 35, 20, 5)))
+        list.addAll(makeSnapshots("pred_6_outcomes", listOf("opt_6_spacex", "opt_6_nasa", "opt_6_cnsa", "opt_6_esa", "opt_6_isro", "opt_6_none"), listOf(50, 20, 15, 5, 5, 5)))
+        list.addAll(makeSnapshots("pred_no_rollup", listOf("opt_noroll_yes", "opt_noroll_no"), listOf(20, 80)))
+        list.addAll(makeSnapshots("pred_content_removed", listOf("opt_rem_1", "opt_rem_2"), listOf(50, 50)))
+        list.addAll(makeSnapshots("pred_flags_199", listOf("opt_acme_yes", "opt_acme_no"), listOf(80, 20)))
+        list.addAll(makeSnapshots("pred_flags_200", listOf("opt_acme2_yes", "opt_acme2_no"), listOf(80, 20)))
+        return list
     }
 
     // Submissions

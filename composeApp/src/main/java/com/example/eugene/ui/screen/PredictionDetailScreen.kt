@@ -35,7 +35,22 @@ import com.example.domain.model.PredictionOption
 import com.example.domain.model.PredictionStatus
 import com.example.domain.model.PredictionCategory
 import com.example.domain.model.Prediction
+import com.example.domain.model.SecondingSnapshot
+import com.example.domain.model.TimeRange
 import com.example.eugene.ui.components.*
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -233,7 +248,7 @@ fun PredictionDetailScreen(
                                     }
                                 }
                             )
-                            DetailTab.TIMELINE -> TabCharts(predictionId = prediction.id)
+                            DetailTab.TIMELINE -> TabCharts(prediction = prediction, viewModel = viewModel)
                             DetailTab.REASONING -> TabReasoning(comments = state.comments, onProfileClick = onProfileClick)
                             DetailTab.DISCOURSE -> TabDiscourse(
                                 discourse = state.discourse,
@@ -339,24 +354,350 @@ fun TabPrediction(
     }
 }
 
+fun formatInstant(instant: kotlinx.datetime.Instant): String {
+    val localDateTime = instant.toLocalDateTime(TimeZone.currentSystemDefault())
+    val hour = localDateTime.hour.toString().padStart(2, '0')
+    val minute = localDateTime.minute.toString().padStart(2, '0')
+    val day = localDateTime.dayOfMonth.toString().padStart(2, '0')
+    val month = when (localDateTime.monthNumber) {
+        1 -> "Jan"
+        2 -> "Feb"
+        3 -> "Mar"
+        4 -> "Apr"
+        5 -> "May"
+        6 -> "Jun"
+        7 -> "Jul"
+        8 -> "Aug"
+        9 -> "Sep"
+        10 -> "Oct"
+        11 -> "Nov"
+        12 -> "Dec"
+        else -> ""
+    }
+    return "$month $day, $hour:$minute"
+}
+
 @Composable
-fun TabCharts(predictionId: String) {
+fun TabCharts(prediction: Prediction, viewModel: PredictionDetailViewModel) {
+    val snapshots by viewModel.snapshots.collectAsState()
+    val selectedTimeRange by viewModel.selectedTimeRange.collectAsState()
+    val isDark = isSystemInDarkTheme()
+
+    var scrubbedSnapshot by remember { mutableStateOf<SecondingSnapshot?>(null) }
+    var scrubbedIndex by remember { mutableStateOf<Int?>(null) }
+
+    // Always fallback to the latest snapshot when not scrubbing, or if scrubbing is released
+    val activeSnapshot = scrubbedSnapshot ?: snapshots.lastOrNull()
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Icon(Icons.Default.ShowChart, contentDescription = "Chart", modifier = Modifier.size(72.dp), tint = MaterialTheme.colorScheme.primary)
-        Spacer(modifier = Modifier.height(16.dp))
-        Text("Historical Distributions", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            "Sparkline history is computed securely. No local rollup exists yet for this prediction.",
-            textAlign = TextAlign.Center,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        // Timeframe selector row
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Timeframe:",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.weight(1f))
+
+            TimeRange.values().forEach { range ->
+                val isSelected = selectedTimeRange == range
+                val label = when (range) {
+                    TimeRange.DAY -> "24H"
+                    TimeRange.WEEK -> "1W"
+                    TimeRange.ALL -> "ALL"
+                }
+
+                InputChip(
+                    selected = isSelected,
+                    onClick = { viewModel.selectTimeRange(range) },
+                    label = { Text(label, fontWeight = FontWeight.Bold) },
+                    colors = InputChipDefaults.inputChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    ),
+                    modifier = Modifier.testTag("timeframe_${range.name.lowercase()}")
+                )
+            }
+        }
+
+        if (snapshots.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clip(EugeneShapes.card)
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        imageVector = Icons.Default.Timeline,
+                        contentDescription = "No data",
+                        modifier = Modifier.size(56.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "History rollups are loading...",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Please check back shortly as database indexes synchronize.",
+                        style = MaterialTheme.typography.bodySmall,
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                    )
+                }
+            }
+        } else {
+            // Header: Display details of the active snapshot (scrubbed or current)
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 16.dp),
+                shape = EugeneShapes.card,
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                )
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (scrubbedSnapshot != null) "HISTORICAL SNAPSHOT" else "CURRENT DISTRIBUTION",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (scrubbedSnapshot != null) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
+                        )
+                        
+                        activeSnapshot?.let {
+                            Text(
+                                text = formatInstant(it.timestamp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Outcome values breakdown
+                    prediction.options.forEach { option ->
+                        val pct = activeSnapshot?.outcomes?.find { it.outcomeId == option.id }?.percentage ?: 0
+                        val color = EugeneColors.getAccentColor(option.accent, isDark)
+                        
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(color)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = option.text,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                text = "$pct%",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = color
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Interactive Chart Canvas Box
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clip(EugeneShapes.card)
+                    .border(
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                        shape = EugeneShapes.card
+                    )
+                    .background(MaterialTheme.colorScheme.surface)
+            ) {
+                // Background Grid labels overlay
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("100%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f))
+                    Text("75%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f))
+                    Text("50%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f))
+                    Text("25%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f))
+                    Text("0%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f))
+                }
+
+                // Interactive Chart Canvas drawing paths and detecting gestures
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 8.dp, vertical = 24.dp)
+                        .pointerInput(snapshots) {
+                            detectDragGestures(
+                                onDragStart = { offset ->
+                                    val index = ((offset.x / size.width) * (snapshots.size - 1))
+                                        .roundToInt()
+                                        .coerceIn(0, snapshots.size - 1)
+                                    scrubbedIndex = index
+                                    scrubbedSnapshot = snapshots[index]
+                                },
+                                onDrag = { change, _ ->
+                                    change.consume()
+                                    val index = ((change.position.x / size.width) * (snapshots.size - 1))
+                                        .roundToInt()
+                                        .coerceIn(0, snapshots.size - 1)
+                                    scrubbedIndex = index
+                                    scrubbedSnapshot = snapshots[index]
+                                },
+                                onDragEnd = {
+                                    scrubbedSnapshot = null
+                                    scrubbedIndex = null
+                                },
+                                onDragCancel = {
+                                    scrubbedSnapshot = null
+                                    scrubbedIndex = null
+                                }
+                            )
+                        }
+                        .pointerInput(snapshots) {
+                            detectTapGestures(
+                                onPress = { offset ->
+                                    val index = ((offset.x / size.width) * (snapshots.size - 1))
+                                        .roundToInt()
+                                        .coerceIn(0, snapshots.size - 1)
+                                    scrubbedIndex = index
+                                    scrubbedSnapshot = snapshots[index]
+                                    tryAwaitRelease()
+                                    scrubbedSnapshot = null
+                                    scrubbedIndex = null
+                                }
+                            )
+                        }
+                ) {
+                    val width = size.width
+                    val height = size.height
+
+                    // 1. Draw horizontal grid lines
+                    val gridLines = listOf(0.0f, 0.25f, 0.50f, 0.75f, 1.0f)
+                    gridLines.forEach { frac ->
+                        val y = height * frac
+                        drawLine(
+                            color = if (isDark) Color(0xFF332F28) else Color(0xFFEDE6DD),
+                            start = androidx.compose.ui.geometry.Offset(0f, y),
+                            end = androidx.compose.ui.geometry.Offset(width, y),
+                            strokeWidth = 1.dp.toPx()
+                        )
+                    }
+
+                    // 2. Draw historical paths for each option
+                    prediction.options.forEach { option ->
+                        val color = EugeneColors.getAccentColor(option.accent, isDark)
+                        val path = Path()
+                        
+                        snapshots.forEachIndexed { index, snapshot ->
+                            val pct = snapshot.outcomes.find { it.outcomeId == option.id }?.percentage ?: 0
+                            val x = (index.toFloat() / (snapshots.size - 1)) * width
+                            val y = height - ((pct / 100f) * height)
+                            
+                            if (index == 0) {
+                                path.moveTo(x, y)
+                            } else {
+                                path.lineTo(x, y)
+                            }
+                        }
+
+                        drawPath(
+                            path = path,
+                            color = color,
+                            style = Stroke(
+                                width = 3.dp.toPx(),
+                                join = StrokeJoin.Round,
+                                cap = StrokeCap.Round
+                            )
+                        )
+                    }
+
+                    // 3. Draw vertical scrubbing guide line if user is active
+                    scrubbedIndex?.let { index ->
+                        val scrubbedX = (index.toFloat() / (snapshots.size - 1)) * width
+                        
+                        // Vertical guideline
+                        drawLine(
+                            color = if (isDark) Color(0xFFEDEAE4).copy(alpha = 0.5f) else Color(0xFF111111).copy(alpha = 0.4f),
+                            start = androidx.compose.ui.geometry.Offset(scrubbedX, 0f),
+                            end = androidx.compose.ui.geometry.Offset(scrubbedX, height),
+                            strokeWidth = 1.5.dp.toPx(),
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f), 0f)
+                        )
+
+                        // Draw highlighting indicator nodes on each path line at the scrubbed intersection
+                        prediction.options.forEach { option ->
+                            val color = EugeneColors.getAccentColor(option.accent, isDark)
+                            val snap = snapshots[index]
+                            val pct = snap.outcomes.find { it.outcomeId == option.id }?.percentage ?: 0
+                            val scrubbedY = height - ((pct / 100f) * height)
+
+                            drawCircle(
+                                color = Color.White,
+                                radius = 6.dp.toPx(),
+                                center = androidx.compose.ui.geometry.Offset(scrubbedX, scrubbedY)
+                            )
+                            drawCircle(
+                                color = color,
+                                radius = 4.dp.toPx(),
+                                center = androidx.compose.ui.geometry.Offset(scrubbedX, scrubbedY)
+                            )
+                        }
+                    }
+                }
+            }
+            
+            // Helpful instruction banner below
+            Text(
+                text = "💡 Tap or hold anywhere on the chart to scrub history",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                modifier = Modifier.padding(top = 8.dp)
+            )
+        }
     }
 }
 

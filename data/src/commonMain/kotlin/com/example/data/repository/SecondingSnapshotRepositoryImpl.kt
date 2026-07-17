@@ -6,6 +6,7 @@ import com.example.data.local.mapper.toOutcomeRecords
 import com.example.data.local.mapper.toRecord
 import com.example.data.remote.EugeneApiService
 import com.example.data.remote.mapper.toDto
+import com.example.data.remote.mapper.toDomain
 import com.example.domain.model.SecondingSnapshot
 import com.example.domain.model.SecondingSnapshotOutcome
 import com.example.domain.model.TimeRange
@@ -84,6 +85,20 @@ class SecondingSnapshotRepositoryImpl(
     override suspend fun computeDownsampledRollup(predictionId: String, granularity: String): Result<Unit> {
         return try {
             apiService.computeDownsampledRollup(predictionId, granularity)
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun sync(predictionId: String): Result<Unit> {
+        return try {
+            val dtos = apiService.getSnapshots(predictionId, "ALL")
+            for (dto in dtos) {
+                val domain = dto.toDomain()
+                snapshotDao.insertSnapshot(domain.toRecord())
+                snapshotDao.insertSnapshotOutcomes(domain.toOutcomeRecords())
+            }
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
